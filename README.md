@@ -1,8 +1,8 @@
 # Proxmox VE for Hermes Agent
 
-Six tools and one context reference that let Hermes see and operate a Proxmox VE cluster:
-inventory, per-guest health, node and storage health, snapshots, backup results, and
-command execution inside a VM through the QEMU guest agent.
+Seven tools and one context reference that let Hermes see and operate a Proxmox VE cluster:
+inventory, per-guest health, node and storage health, snapshots, backup results, confirmed
+guest power controls, and command execution inside a VM through the QEMU guest agent.
 
 No extra Python packages — the client is standard library only, so the plugin installs
 into any Hermes environment without touching the dependency set.
@@ -17,6 +17,7 @@ into any Hermes environment without touching the dependency set.
 | `pve_snapshot` | List, create or delete a snapshot | create/delete |
 | `pve_backup_status` | Recent vzdump / Proxmox Backup Server jobs with result and duration | no |
 | `pve_guest_exec` | Run a command inside a running VM via the QEMU guest agent | yes |
+| `pve_guest_power` | Start, gracefully shut down, or stop one QEMU VM or LXC container | yes |
 
 Plus `@pve:` context references, expanded on demand into the prompt:
 
@@ -47,8 +48,10 @@ Create a Proxmox API token with the narrowest role that still does the job:
 # read-only tools need PVEAuditor on /
 pveum user token add hermes@pve hermes --privsep 1
 pveum acl modify / --users hermes@pve --roles PVEAuditor
-# snapshots and guest exec additionally need PVEVMAdmin on the guests involved
+# snapshots and guest exec need PVEVMAdmin on the guests involved
+# (or a custom role with the required privileges)
 pveum acl modify /vms/102 --users hermes@pve --roles PVEVMAdmin
+# start, shutdown, and stop need VM.PowerMgmt on each target path: /vms/<VMID>
 ```
 
 Then set, in `~/.hermes/.env` or through the plugin's config prompt:
@@ -69,11 +72,16 @@ wins over a bare `os.environ` read.
 
 - **Read tools are read-only.** They use the token's own permissions and nothing wider.
 - **Write actions go through Hermes' approval prompt.** A `pre_tool_call` hook
-  (`approval.py`) escalates every snapshot create/delete and every guest exec to the
-  operator, naming the guest, the node and the exact command or snapshot operation. The
+  (`approval.py`) escalates every snapshot create/delete, guest exec, and guest power
+  action to the operator. For guest power, the hook names the action and VMID; the node
+  is auto-resolved, and the pre-tool hook does not look up or display the guest name. The
   prompt is fail-closed: if the approval client is missing, errors or times out, the call
   is blocked. Answering "always" allowlists that one command on that one guest, not the
   tool.
+- **Guest power is one guest per call.** `pve_guest_power` supports only `start`,
+  `shutdown`, and `stop`; it resolves identity from cluster inventory, waits for the
+  Proxmox task, then verifies the resulting state. A failed shutdown is never escalated
+  automatically to `stop`.
 - **`confirm: true` is an extra check, not the approval.** It catches a call the model
   assembles without stating the change, but the model sets it in the same call, so it is
   not a human gate on its own — the hook above is.
@@ -122,7 +130,7 @@ you:  go ahead
 
 ```
 plugin.yaml       manifest (the catalog PR pins this tree)
-__init__.py       register(): six tools + the @pve: reference
+__init__.py       register(): seven tools + the @pve: reference
 pve_client.py     HTTP client, credential resolution, task polling
 tools.py          tool schemas, handlers, formatting
 references.py     @pve: context reference provider
