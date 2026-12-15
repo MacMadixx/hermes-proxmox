@@ -42,25 +42,18 @@ Restart the gateway (or start a new CLI session) so the tools load.
 
 ## Configure
 
-Create a token with privilege separation enabled (`--privsep 1`). Effective token rights
-are the intersection of the backing user's and token's ACLs, so assign required roles to
-both.
+Create a Proxmox API token with the narrowest role that still does the job:
 
 ```bash
+# read-only tools need PVEAuditor on /
 pveum user token add hermes@pve hermes --privsep 1
-
-# Read-only tools: PVEAuditor on / for both user and token.
 pveum acl modify / --users hermes@pve --roles PVEAuditor
 pveum acl modify / --tokens 'hermes@pve!hermes' --roles PVEAuditor
-
-# Power controls: a VM.PowerMgmt-only role on each target path, for both.
-pveum role add HermesPowerOnly --privs "VM.PowerMgmt"
-pveum acl modify /vms/102 --users hermes@pve --roles HermesPowerOnly
-pveum acl modify /vms/102 --tokens 'hermes@pve!hermes' --roles HermesPowerOnly
+# snapshots and guest exec need PVEVMAdmin on the guests involved;
+# it also includes VM.PowerMgmt for guest power control (use a custom role for narrower power-only access)
+pveum acl modify /vms/102 --users hermes@pve --roles PVEVMAdmin
+pveum acl modify /vms/102 --tokens 'hermes@pve!hermes' --roles PVEVMAdmin
 ```
-
-Snapshots and guest exec need additional scoped rights. `PVEVMAdmin` is broader than
-necessary for power controls.
 
 Then set, in `~/.hermes/.env` or through the plugin's config prompt:
 
@@ -78,11 +71,13 @@ wins over a bare `os.environ` read.
 
 ## Safety model
 
-- **Read tools are read-only.** They are constrained by the token's effective permissions (the user/token ACL intersection when privilege separation is enabled).
-- **Write actions require approval.** Snapshot create/delete, guest exec, and guest power
-  actions go through Hermes' approval prompt. The prompt is fail-closed: if approval is
-  unavailable, errors, or times out, the call is blocked. Answering "always" allowlists
-  the approved command for its target, not the tool.
+- **Read tools are read-only.** They use the token's own permissions and nothing wider.
+- **Write actions go through Hermes' approval prompt.** A `pre_tool_call` hook
+  (`approval.py`) escalates every snapshot create/delete and every guest exec to the
+  operator, naming the guest, the node and the exact command or snapshot operation. The
+  prompt is fail-closed: if the approval client is missing, errors or times out, the call
+  is blocked. Answering "always" allowlists that one command on that one guest, not the
+  tool.
 - **Guest power supports `start`, `shutdown`, and `stop`.** A failed graceful shutdown is
   never escalated to a forced stop.
 - **`confirm: true` is an extra check, not the approval.** It catches a call the model
