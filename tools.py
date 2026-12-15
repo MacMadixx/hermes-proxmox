@@ -370,7 +370,11 @@ def pve_guest_power(args: Dict[str, Any], **_: Any) -> str:
         stage = "submitting"
         upid = pve.guest_power_action(vmid, kind, action, node)
         stage = "submitted"
-        task = pve.wait_for_task(upid, timeout=None)
+        task = pve.wait_for_task(upid, timeout=300.0)
+        if task.get("timed_out"):
+            return json.dumps({"status": "unknown", "action": action, "target": target,
+                               "reason": "task wait timed out", "upid": task.get("upid") or upid},
+                              ensure_ascii=False)
         if task.get("status") != "stopped" or str(task.get("exitstatus") or "").upper() != "OK":
             return json.dumps({"status": "failed", "action": action, "target": target,
                                "reason": str(task.get("exitstatus") or task.get("status") or "task failed")},

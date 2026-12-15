@@ -64,36 +64,37 @@ def test_request_distinguishes_api_rejection_from_transport_ambiguity(monkeypatc
     assert not isinstance(exc.value, pve_client.PveApiError)
 
 
-def test_wait_for_task_supports_unbounded_operation_wait(monkeypatch):
-    calls = []
-    monkeypatch.setattr(pve_client, "task_status", lambda upid: calls.append(upid) or {
-        "status": "stopped", "exitstatus": "OK"
-    })
-    assert pve_client.wait_for_task("UPID:test", timeout=None) == {
-        "status": "stopped", "exitstatus": "OK"
-    }
-    assert calls == ["UPID:test"]
-
-
-def test_unbounded_task_wait_rejects_invalid_status_instead_of_looping(monkeypatch):
+def test_wait_for_task_returns_terminal_status_without_waiting(monkeypatch):
     import time
 
-    monkeypatch.setattr(pve_client, "task_status", lambda _upid: {})
+    clock = iter((10.0, 10.0))
+    monkeypatch.setattr(time, "monotonic", lambda: next(clock))
+    monkeypatch.setattr(pve_client, "task_status", lambda _upid: {
+        "status": "stopped", "exitstatus": "OK"
+    })
     monkeypatch.setattr(time, "sleep", lambda _interval: (_ for _ in ()).throw(
-        AssertionError("wait looped on an invalid task status")
+        AssertionError("terminal task status should return without sleeping")
     ))
-    with pytest.raises(pve_client.PveError, match="invalid task status"):
-        pve_client.wait_for_task("UPID:test", timeout=None)
+
+    assert pve_client.wait_for_task("UPID:test", timeout=300.0) == {
+        "status": "stopped", "exitstatus": "OK"
+    }
 
 
-@pytest.mark.parametrize("response", [{}, {"status": "queued"}, {"status": None}])
-def test_unbounded_task_wait_rejects_invalid_status(monkeypatch, response):
-    monkeypatch.setattr(pve_client, "task_status", lambda _upid: response)
-    with pytest.raises(pve_client.PveError, match="invalid task status"):
-        pve_client.wait_for_task("UPID:test", timeout=None)
+def test_wait_for_task_returns_last_status_when_finite_wait_expires(monkeypatch):
+    import time
+
+    now = [0.0]
+    monkeypatch.setattr(time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(time, "sleep", lambda interval: now.__setitem__(0, now[0] + interval))
+    monkeypatch.setattr(pve_client, "task_status", lambda _upid: {"status": "running"})
+
+    assert pve_client.wait_for_task("UPID:test", timeout=1.0, interval=0.5) == {
+        "status": "running", "timed_out": True, "upid": "UPID:test"
+    }
 
 
-def test_invalid_unbounded_task_status_returns_unknown_with_upid(monkeypatch):
+def test_invalid_task_status_after_submission_returns_unknown_with_upid(monkeypatch):
     import json
     from hermes_proxmox import tools
 
@@ -135,8 +136,33 @@ def test_power_tool_verifies_final_state_with_guest_status(monkeypatch):
         "target": {"vmid": 102, "name": "haos", "type": "qemu", "node": "pve-1"},
     }
     assert calls == [(102, "qemu", "start", "pve-1")]
-    assert wait_calls == [("UPID:pve-1:task", None)]
+    assert wait_calls == [("UPID:pve-1:task", 300.0)]
     assert status_calls == [(102, "pve-1"), (102, "pve-1")]
+
+
+def test_power_timeout_returns_unknown_with_target_reason_and_upid(monkeypatch):
+    import json
+    from hermes_proxmox import tools
+
+    inventory = [{"vmid": 102, "name": "haos", "type": "qemu", "node": "pve-1", "status": "stopped"}]
+    monkeypatch.setattr(pve_client, "cluster_guests", lambda: inventory)
+    monkeypatch.setattr(pve_client, "guest_status", lambda *_args: {"status": "stopped"})
+    monkeypatch.setattr(pve_client, "guest_power_action", lambda *_args: "UPID:pve-1:task")
+    wait_calls = []
+
+    def timeout(upid, timeout=None):
+        wait_calls.append((upid, timeout))
+        return {"status": "running", "timed_out": True, "upid": upid}
+
+    monkeypatch.setattr(pve_client, "wait_for_task", timeout)
+
+    result = json.loads(tools.pve_guest_power({"vmid": 102, "action": "start", "confirm": True}))
+
+    assert result["status"] == "unknown"
+    assert result["target"] == {"vmid": 102, "name": "haos", "type": "qemu", "node": "pve-1"}
+    assert result["reason"] == "task wait timed out"
+    assert result["upid"] == "UPID:pve-1:task"
+    assert wait_calls == [("UPID:pve-1:task", 300.0)]
 
 
 @pytest.mark.parametrize("identity", [

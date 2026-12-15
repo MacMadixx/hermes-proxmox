@@ -361,19 +361,16 @@ def task_status(upid: str) -> Dict[str, Any]:
     return request("GET", f"/nodes/{node_segment(node)}/tasks/{urllib.parse.quote(upid, safe='')}/status") or {}
 
 
-def wait_for_task(upid: str, timeout: Optional[float] = 30.0, interval: float = 1.0) -> Dict[str, Any]:
-    """Return terminal task status, or a timeout dict containing ``timed_out`` and ``upid``."""
+def wait_for_task(upid: str, timeout: float = 30.0, interval: float = 1.0) -> Dict[str, Any]:
+    """Poll a task until it stops or ``timeout`` elapses. Returns the last status payload."""
     import time
 
-    deadline = None if timeout is None else time.monotonic() + max(1.0, timeout)
+    deadline = time.monotonic() + max(1.0, timeout)
     status: Dict[str, Any] = {}
-    while deadline is None or time.monotonic() < deadline:
+    while time.monotonic() < deadline:
         status = task_status(upid)
-        task_state = str(status.get("status", "")).strip()
-        if task_state == "stopped":
+        if str(status.get("status", "")).strip() == "stopped":
             return status
-        if deadline is None and task_state != "running":
-            raise PveError(f"invalid task status {task_state!r} while waiting for {upid}")
         time.sleep(interval)
     status.setdefault("status", "running")
     status["timed_out"] = True
