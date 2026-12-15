@@ -8,7 +8,7 @@ homepage: https://github.com/cgray2222/hermes-proxmox
 description: >
   Proxmox VE for Hermes Agent: seven pve_* tools (cluster inventory, per-guest status and
   config, node health and storage, snapshot list/create/delete, recent backup job results,
-  QEMU guest-agent command execution, and confirmed single-guest power controls) plus an
+  QEMU guest-agent command execution, and guest power controls) plus an
   @pve: context reference that pulls live cluster, guest or node state into the prompt on
   demand. Talks to the Proxmox HTTP API directly with a scoped API token; standard library
   only, no extra Python packages.

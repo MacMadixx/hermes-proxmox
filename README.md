@@ -1,8 +1,8 @@
 # Proxmox VE for Hermes Agent
 
 Seven tools and one context reference that let Hermes see and operate a Proxmox VE cluster:
-inventory, per-guest health, node and storage health, snapshots, backup results, confirmed
-guest power controls, and command execution inside a VM through the QEMU guest agent.
+inventory, per-guest health, node and storage health, snapshots, backup results, guest
+power controls, and command execution inside a VM through the QEMU guest agent.
 
 No extra Python packages — the client is standard library only, so the plugin installs
 into any Hermes environment without touching the dependency set.
@@ -17,7 +17,7 @@ into any Hermes environment without touching the dependency set.
 | `pve_snapshot` | List, create or delete a snapshot | create/delete |
 | `pve_backup_status` | Recent vzdump / Proxmox Backup Server jobs with result and duration | no |
 | `pve_guest_exec` | Run a command inside a running VM via the QEMU guest agent | yes |
-| `pve_guest_power` | Start, gracefully shut down, or stop one QEMU VM or LXC container | yes |
+| `pve_guest_power` | Start, gracefully shut down, or stop a QEMU VM or LXC container | yes |
 
 Plus `@pve:` context references, expanded on demand into the prompt:
 
@@ -42,28 +42,25 @@ Restart the gateway (or start a new CLI session) so the tools load.
 
 ## Configure
 
-Create a token with privilege separation enabled (`--privsep 1`; leave it enabled). With
-separation enabled, effective token rights are the intersection of the backing user's ACLs
-and the token's own ACLs, so grant each required permission to both. With separation
-disabled, the token inherits all of the user's permissions.
+Create a token with privilege separation enabled (`--privsep 1`). Effective token rights
+are the intersection of the backing user's and token's ACLs, so assign required roles to
+both.
 
 ```bash
 pveum user token add hermes@pve hermes --privsep 1
 
-# Read-only tools: grant PVEAuditor on / to both user and token.
+# Read-only tools: PVEAuditor on / for both user and token.
 pveum acl modify / --users hermes@pve --roles PVEAuditor
 pveum acl modify / --tokens 'hermes@pve!hermes' --roles PVEAuditor
 
-# Start, shutdown, and stop: least-privilege role on each target path.
+# Power controls: a VM.PowerMgmt-only role on each target path, for both.
 pveum role add HermesPowerOnly --privs "VM.PowerMgmt"
 pveum acl modify /vms/102 --users hermes@pve --roles HermesPowerOnly
 pveum acl modify /vms/102 --tokens 'hermes@pve!hermes' --roles HermesPowerOnly
 ```
 
-Snapshots and guest exec need their separate additional privileges. `PVEVMAdmin` on the
-guests involved is a broader-role option (or use a custom role with the required
-privileges); with privilege separation enabled, assign that role to both the user and
-token. It is not required just for start/shutdown/stop.
+Snapshots and guest exec need additional scoped rights. `PVEVMAdmin` is broader than
+necessary for power controls.
 
 Then set, in `~/.hermes/.env` or through the plugin's config prompt:
 
@@ -82,20 +79,15 @@ wins over a bare `os.environ` read.
 ## Safety model
 
 - **Read tools are read-only.** They are constrained by the token's effective permissions (the user/token ACL intersection when privilege separation is enabled).
-- **Write actions go through Hermes' approval prompt.** A `pre_tool_call` hook
-  (`approval.py`) escalates every snapshot create/delete, guest exec, and guest power
-  action to the operator. For guest power, the hook names the action and VMID; the node
-  is auto-resolved, and the pre-tool hook does not look up or display the guest name. The
-  prompt is fail-closed: if the approval client is missing, errors or times out, the call
-  is blocked. Answering "always" allowlists that one command on that one guest, not the
-  tool.
-- **Guest power is one guest per call.** `pve_guest_power` supports only `start`,
-  `shutdown`, and `stop`; it resolves identity from cluster inventory, waits for the
-  Proxmox task, then verifies the resulting state. A failed shutdown is never escalated
-  automatically to `stop`.
+- **Write actions require approval.** Snapshot create/delete, guest exec, and guest power
+  actions go through Hermes' approval prompt. The prompt is fail-closed: if approval is
+  unavailable, errors, or times out, the call is blocked. Answering "always" allowlists
+  the approved command for its target, not the tool.
+- **Guest power supports `start`, `shutdown`, and `stop`.** A failed graceful shutdown is
+  never escalated to a forced stop.
 - **`confirm: true` is an extra check, not the approval.** It catches a call the model
   assembles without stating the change, but the model sets it in the same call, so it is
-  not a human gate on its own — the hook above is.
+  not a human gate on its own — the approval prompt above is.
 - **Guest exec is QEMU-only.** Containers reject it with an explanation; there is no
   container exec API in Proxmox's stable interface to abuse.
 - **Node names are validated and percent-quoted.** A model-supplied `node` cannot walk

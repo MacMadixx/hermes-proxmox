@@ -361,10 +361,8 @@ def task_status(upid: str) -> Dict[str, Any]:
     return request("GET", f"/nodes/{node_segment(node)}/tasks/{urllib.parse.quote(upid, safe='')}/status") or {}
 
 
-def wait_for_task(
-    upid: str, timeout: Optional[float] = 30.0, interval: float = 1.0
-) -> Dict[str, Any]:
-    """Poll until stopped; ``timeout=None`` waits for the Proxmox task without a local cutoff."""
+def wait_for_task(upid: str, timeout: Optional[float] = 30.0, interval: float = 1.0) -> Dict[str, Any]:
+    """Return terminal task status, or a timeout dict containing ``timed_out`` and ``upid``."""
     import time
 
     deadline = None if timeout is None else time.monotonic() + max(1.0, timeout)

@@ -160,6 +160,28 @@ def test_power_rejects_incomplete_or_unsupported_guest_identity_before_write(mon
     assert calls == []
 
 
+def test_invalid_node_is_rejected_before_power_action_submission(monkeypatch):
+    import json
+    from hermes_proxmox import tools
+
+    monkeypatch.setattr(pve_client, "cluster_guests", lambda: [
+        {"vmid": 102, "name": "haos", "type": "qemu", "node": "pve/../../access", "status": "stopped"}
+    ])
+    request_calls = []
+    monkeypatch.setattr(pve_client, "request", lambda *args, **kwargs: request_calls.append(
+        (args, kwargs)
+    ))
+    action_calls = []
+    monkeypatch.setattr(pve_client, "guest_power_action", lambda *args: action_calls.append(args))
+
+    result = json.loads(tools.pve_guest_power({"vmid": 102, "action": "start", "confirm": True}))
+
+    assert result["status"] == "failed"
+    assert "invalid Proxmox node name" in result["reason"]
+    assert request_calls == []
+    assert action_calls == []
+
+
 def test_already_at_target_is_success_without_action_call(monkeypatch):
     import json
     from hermes_proxmox import tools
