@@ -49,8 +49,8 @@ Create a Proxmox API token with the narrowest role that still does the job:
 pveum user token add hermes@pve hermes --privsep 1
 pveum acl modify / --users hermes@pve --roles PVEAuditor
 pveum acl modify / --tokens 'hermes@pve!hermes' --roles PVEAuditor
-# snapshots and guest exec need PVEVMAdmin on the guests involved;
-# it also includes VM.PowerMgmt for guest power control (use a custom role for narrower power-only access)
+
+# Snapshots, guest exec, and power controls need PVEVMAdmin on each guest
 pveum acl modify /vms/102 --users hermes@pve --roles PVEVMAdmin
 pveum acl modify /vms/102 --tokens 'hermes@pve!hermes' --roles PVEVMAdmin
 ```
@@ -82,7 +82,7 @@ wins over a bare `os.environ` read.
   never escalated to a forced stop.
 - **`confirm: true` is an extra check, not the approval.** It catches a call the model
   assembles without stating the change, but the model sets it in the same call, so it is
-  not a human gate on its own — the approval prompt above is.
+  not a human gate on its own — the hook above is.
 - **Guest exec is QEMU-only.** Containers reject it with an explanation; there is no
   container exec API in Proxmox's stable interface to abuse.
 - **Node names are validated and percent-quoted.** A model-supplied `node` cannot walk
