@@ -42,17 +42,28 @@ Restart the gateway (or start a new CLI session) so the tools load.
 
 ## Configure
 
-Create a Proxmox API token with the narrowest role that still does the job:
+Create a token with privilege separation enabled (`--privsep 1`; leave it enabled). With
+separation enabled, effective token rights are the intersection of the backing user's ACLs
+and the token's own ACLs, so grant each required permission to both. With separation
+disabled, the token inherits all of the user's permissions.
 
 ```bash
-# read-only tools need PVEAuditor on /
 pveum user token add hermes@pve hermes --privsep 1
+
+# Read-only tools: grant PVEAuditor on / to both user and token.
 pveum acl modify / --users hermes@pve --roles PVEAuditor
-# snapshots and guest exec need PVEVMAdmin on the guests involved
-# (or a custom role with the required privileges)
-pveum acl modify /vms/102 --users hermes@pve --roles PVEVMAdmin
-# start, shutdown, and stop need VM.PowerMgmt on each target path: /vms/<VMID>
+pveum acl modify / --tokens 'hermes@pve!hermes' --roles PVEAuditor
+
+# Start, shutdown, and stop: least-privilege role on each target path.
+pveum role add HermesPowerOnly --privs "VM.PowerMgmt"
+pveum acl modify /vms/102 --users hermes@pve --roles HermesPowerOnly
+pveum acl modify /vms/102 --tokens 'hermes@pve!hermes' --roles HermesPowerOnly
 ```
+
+Snapshots and guest exec need their separate additional privileges. `PVEVMAdmin` on the
+guests involved is a broader-role option (or use a custom role with the required
+privileges); with privilege separation enabled, assign that role to both the user and
+token. It is not required just for start/shutdown/stop.
 
 Then set, in `~/.hermes/.env` or through the plugin's config prompt:
 
@@ -70,7 +81,7 @@ wins over a bare `os.environ` read.
 
 ## Safety model
 
-- **Read tools are read-only.** They use the token's own permissions and nothing wider.
+- **Read tools are read-only.** They are constrained by the token's effective permissions (the user/token ACL intersection when privilege separation is enabled).
 - **Write actions go through Hermes' approval prompt.** A `pre_tool_call` hook
   (`approval.py`) escalates every snapshot create/delete, guest exec, and guest power
   action to the operator. For guest power, the hook names the action and VMID; the node

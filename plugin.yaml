@@ -34,7 +34,7 @@ requires_env:
     prompt: "Proxmox VE host (IP or hostname)"
     password: false
   - name: PVE_API_TOKEN
-    description: "Proxmox API token in user@realm!tokenid=secret form (read tools need PVEAuditor; start/shutdown/stop need VM.PowerMgmt on each target path /vms/<VMID>; snapshots/guest-exec need PVEVMAdmin on the guests involved, or a custom role with the required privileges)"
+    description: "Proxmox API token in user@realm!tokenid=secret form. With privilege separation enabled, effective rights are the intersection of the backing user's and token's ACLs, so grant required roles to both (recommended); without it, the token inherits the user's full permissions. Read tools need PVEAuditor; start/shutdown/stop need VM.PowerMgmt on each /vms/<VMID>; snapshots/guest-exec need separate additional privileges (PVEVMAdmin on involved guests or a custom role)"
     prompt: "Proxmox API token (user@realm!tokenid=secret)"
     password: true
 optional_env:
